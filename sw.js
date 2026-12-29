@@ -1,5 +1,5 @@
 const CACHE = 'prepa-marathon';
-const FILES = ['./', 'index.html', 'style.css', 'src/app.js', 'src/plan.js', 'src/review.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'src/app.js', 'src/plan.js', 'src/review.js', 'src/coros.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)));

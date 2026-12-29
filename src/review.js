@@ -40,8 +40,18 @@ const addDays = (iso, days) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 
 
 export const describe = (code) => DECISIONS[code];
 
+// Courses de la semaine qui ne correspondent à aucune séance prévue.
+export function extraRuns(week, logs) {
+  const end = addDays(week.startDate, 6);
+  return Object.keys(logs)
+    .filter((date) => date >= week.startDate && date <= end && !week.sessions.some((s) => s.date === date))
+    .sort()
+    .map((date) => ({ date, type: 'extra', km: logs[date].km }));
+}
+
 export function reviewWeek(week, logs, paces) {
-  const done = week.sessions.filter((s) => logs[s.date]).map((s) => ({ type: s.type, ...logs[s.date] }));
+  const planned = week.sessions.filter((s) => logs[s.date]);
+  const done = [...planned, ...extraRuns(week, logs)].map((s) => ({ type: s.type, ...logs[s.date] }));
   const doneKm = done.reduce((total, log) => total + log.km, 0);
   const ratio = doneKm / week.targetKm;
   const hard = done.filter((log) => log.effort === 'hard').length;
@@ -61,7 +71,8 @@ export function reviewWeek(week, logs, paces) {
     code,
     doneKm,
     plannedKm: week.targetKm,
-    doneCount: done.length,
+    doneCount: planned.length,
+    unratedCount: done.filter((log) => !log.effort).length,
     plannedCount: week.sessions.length,
     paceNote:
       easyPace && easyPace < paces.easy.min - 5
@@ -93,5 +104,6 @@ export function validateLog({ km, minutes, effort }) {
   if (!(Number.isFinite(km) && km > 0 && km <= 100)) throw new Error('La distance doit être comprise entre 0 et 100 km.');
   if (minutes !== null && !(Number.isFinite(minutes) && minutes / km >= 2 && minutes / km <= 20))
     throw new Error('La durée ne correspond pas à la distance : vérifie les minutes.');
-  if (!['easy', 'ok', 'hard'].includes(effort)) throw new Error('Indique ton ressenti.');
+  // null : course importée dont le ressenti n'est pas encore noté.
+  if (![null, 'easy', 'ok', 'hard'].includes(effort)) throw new Error('Indique ton ressenti.');
 }

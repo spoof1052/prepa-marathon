@@ -1,7 +1,9 @@
 import { formatPace, generatePlan } from './plan.js';
-import { adjustmentsFrom, describe, reviewWeek, validateLog, weekToReview } from './review.js';
+import { fetchActivities, importRuns } from './coros.js';
+import { adjustmentsFrom, describe, extraRuns, reviewWeek, validateLog, weekToReview } from './review.js';
 
 const KEY = 'prepa-marathon-profil'; // stockage partagé avec les autres pages du même domaine
+const COROS_KEY = 'prepa-marathon-cle'; // à part : la clé ne doit pas partir dans les sauvegardes
 const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 const TYPES = {
   easy: 'Footing',
@@ -10,6 +12,7 @@ const TYPES = {
   interval: 'Fractionné',
   marathon: 'Allure marathon',
   race: 'Marathon',
+  extra: 'Course en plus',
 };
 const EFFORTS = { easy: 'facile', ok: 'correct', hard: 'difficile' };
 const PHASES = { base: 'Base', build: 'Développement', taper: 'Affûtage', race: 'Semaine de course' };
@@ -26,8 +29,12 @@ const formatKm = (km) => `${km.toLocaleString('fr-FR', { maximumFractionDigits: 
 let profile = null;
 let logs = {}; // séances courues, par date prévue
 let reviews = {}; // bilans validés, par lundi de la semaine analysée
+let ignored = []; // courses importées puis effacées
 let plan = null;
 let selected = 0;
+let lastSync = 0;
+
+const state = () => ({ profile, logs, reviews, ignored });
 
 function el(tag, text, className = '') {
   const node = document.createElement(tag);
@@ -53,7 +60,7 @@ function showWeek(index) {
     ? `Bilan : ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}. ${describe(review.code).title}.`
     : '';
   $('sessions').replaceChildren(
-    ...week.sessions.map((s) => {
+    ...[...week.sessions, ...extraRuns(week, logs)].map((s) => {
       const li = el('li', '', 'fastKm' in s ? 'hard' : '');
       li.classList.toggle('today', s.date === today());
       const day = formatDate(s.date, { weekday: 'long', day: 'numeric', month: 'long' });
@@ -61,13 +68,14 @@ function showWeek(index) {
         el('span', s.date === today() ? `Aujourd’hui, ${day}` : day, 'day'),
         el('strong', TYPES[s.type]),
         el('span', formatKm(s.km), 'km'),
-        el('p', s.description),
+        el('p', s.description ?? ''),
       );
       const log = logs[s.date];
       if (log) {
         const parts = [`Couru : ${formatKm(log.km)}`];
         if (log.minutes) parts.push(formatPace((log.minutes * 60) / log.km));
-        parts.push(EFFORTS[log.effort]);
+        if (log.climb) parts.push(`${log.climb} m D+`);
+        parts.push(EFFORTS[log.effort] ?? 'ressenti à préciser');
         if (log.pain) parts.push('douleur');
         li.append(el('p', parts.join(' · '), 'done'));
       }
@@ -99,15 +107,21 @@ function openLog(session, day) {
   $('log').showModal();
 }
 
+// Une semaine modifiée après son bilan doit être analysée à nouveau.
+const withoutReviews = (mondays) =>
+  Object.fromEntries(Object.entries(reviews).filter(([monday]) => !mondays.includes(monday)));
+
 function saveLog(log) {
   const { date } = $('log-form').dataset;
   const nextLogs = { ...logs, [date]: log };
   if (!log) delete nextLogs[date];
-  // Le bilan de cette semaine n'est plus valable : il sera proposé à nouveau.
-  const nextReviews = { ...reviews };
-  delete nextReviews[plan.weeks[selected].startDate];
-  const week = selected;
-  save({ profile, logs: nextLogs, reviews: nextReviews });
+  const week = plan.weeks.findLastIndex((w) => w.startDate <= date);
+  save({
+    ...state(),
+    logs: nextLogs,
+    reviews: withoutReviews([plan.weeks[week].startDate]),
+    ignored: log ? ignored : [...ignored, ...(logs[date].ids ?? [])],
+  });
   showWeek(week);
   $('log').close();
 }
@@ -124,12 +138,15 @@ function showReview() {
   $('review-decision').textContent = describe(review.code).title;
   $('review-advice').textContent = describe(review.code).advice;
   $('review-pace').textContent = review.paceNote;
-  $('review-missing').textContent = missing
-    ? `${missing} séance${missing > 1 ? 's' : ''} sans saisie, comptée${missing > 1 ? 's' : ''} comme manquée${missing > 1 ? 's' : ''}. Si tu as couru, note-la avant de valider.`
-    : '';
+  const notes = [];
+  if (missing)
+    notes.push(`${missing} séance${missing > 1 ? 's' : ''} sans saisie, comptée${missing > 1 ? 's' : ''} comme manquée${missing > 1 ? 's' : ''}. Si tu as couru, note-la avant de valider.`);
+  if (review.unratedCount)
+    notes.push(`Ressenti à préciser pour ${review.unratedCount} course${review.unratedCount > 1 ? 's' : ''} : la montre ne connaît ni ta fatigue ni tes douleurs.`);
+  $('review-missing').textContent = notes.join(' ');
   $('review-apply').onclick = () => {
     const { code, doneKm, plannedKm } = review;
-    save({ profile, logs, reviews: { ...reviews, [week.startDate]: { code, doneKm, plannedKm } } });
+    save({ ...state(), reviews: { ...reviews, [week.startDate]: { code, doneKm, plannedKm } } });
     showWeek(Math.min(week.number, plan.weeks.length - 1));
     scrollTo(0, 0);
   };
@@ -212,22 +229,64 @@ function readForm() {
   };
 }
 
-function load(state) {
-  const { profile: p, logs: l = {}, reviews: r = {} } = state;
+function load(data) {
+  const { profile: p, logs: l = {}, reviews: r = {}, ignored: i = [] } = data;
   Object.values(l).forEach(validateLog);
   plan = generatePlan(p, adjustmentsFrom(r));
-  [profile, logs, reviews] = [p, l, r];
+  [profile, logs, reviews, ignored] = [p, l, r, i];
 }
 
 // Le programme est toujours recalculé : seuls le profil, les séances courues et les bilans sont enregistrés.
-function save(state) {
-  load(state); // refuse des données invalides avant d'écraser les anciennes
-  localStorage.setItem(KEY, JSON.stringify(state));
+function save(data) {
+  load(data); // refuse des données invalides avant d'écraser les anciennes
+  localStorage.setItem(KEY, JSON.stringify(data));
   showPlan();
 }
 
+function showCoros(message = '') {
+  const connected = Boolean(localStorage.getItem(COROS_KEY));
+  $('coros-form').hidden = connected;
+  $('coros-actions').hidden = !connected;
+  $('coros-status').textContent = message;
+}
+
+async function sync() {
+  const key = localStorage.getItem(COROS_KEY);
+  if (!key || !profile) return;
+  lastSync = Date.now();
+  $('coros-sync').disabled = true;
+  showCoros('Import en cours…');
+  try {
+    const recent = new Date(Date.now() - 14 * 86400000).toLocaleDateString('sv');
+    const { startDate } = profile;
+    const activities = await fetchActivities(key, startDate < recent ? startDate : recent);
+    // Un formulaire est ouvert : l'import reprendra plus tard, sans perturber la saisie.
+    if ($('plan').hidden || $('log').open) {
+      lastSync = 0;
+      return showCoros();
+    }
+    const result = importRuns({ weeks: plan.weeks, logs, ignored, startDate: profile.startDate, activities });
+    if (result.count) {
+      const week = selected;
+      save({ ...state(), logs: result.logs, reviews: withoutReviews(result.changedWeeks) });
+      showWeek(week);
+    }
+    const messages = [
+      result.count ? `${result.count} course${result.count > 1 ? 's' : ''} importée${result.count > 1 ? 's' : ''}.` : 'Aucune nouvelle course.',
+    ];
+    if (startDate > today()) messages.push(`Connexion réussie : les courses compteront à partir du ${formatDate(startDate, { day: 'numeric', month: 'long' })}.`);
+    if (activities.some((a) => a.source === 'STRAVA' || !a.type))
+      messages.push('Certaines activités viennent de Strava et sont illisibles : relie COROS directement à Intervals.icu.');
+    showCoros(messages.join(' '));
+  } catch (error) {
+    showCoros(error.message);
+  } finally {
+    $('coros-sync').disabled = false;
+  }
+}
+
 async function backup() {
-  const file = new File([JSON.stringify({ profile, logs, reviews }, null, 2)], `prepa-marathon-${today()}.json`, { type: 'application/json' });
+  const file = new File([JSON.stringify(state(), null, 2)], `prepa-marathon-${today()}.json`, { type: 'application/json' });
   // Sur iPhone, une application installée ne sait pas toujours télécharger un fichier : on passe par le partage.
   if (navigator.canShare?.({ files: [file] })) {
     try {
@@ -268,7 +327,7 @@ DAYS.forEach((name, i) => {
 form.onsubmit = (event) => {
   event.preventDefault();
   try {
-    save({ profile: readForm(), logs, reviews });
+    save({ ...state(), profile: readForm() });
     scrollTo(0, 0);
   } catch (error) {
     $('error').textContent = error.message;
@@ -280,12 +339,30 @@ $('edit').onclick = showForm;
 $('cancel').onclick = showPlan;
 $('backup').onclick = backup;
 $('restore').onchange = restore;
+$('coros-form').onsubmit = (event) => {
+  event.preventDefault();
+  const key = event.target.elements.key.value.trim();
+  if (!/^[\w-]+$/.test(key)) return showCoros('Cette clé contient des caractères inattendus. Copie-la à nouveau.');
+  localStorage.setItem(COROS_KEY, key);
+  event.target.reset();
+  sync();
+};
+$('coros-sync').onclick = sync;
+$('coros-disconnect').onclick = () => {
+  localStorage.removeItem(COROS_KEY);
+  showCoros('Montre déconnectée. Tes courses déjà importées sont conservées.');
+};
+// L'application installée reste ouverte en arrière-plan : on importe aussi à son retour.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !$('plan').hidden && Date.now() - lastSync > 600000) sync();
+});
 $('log-cancel').onclick = () => $('log').close();
 $('log-delete').onclick = () => saveLog(null);
 $('log-form').onsubmit = (event) => {
   event.preventDefault();
   const f = event.target.elements;
   const log = {
+    ...logs[event.target.dataset.date], // garde l'origine et le dénivelé d'une course importée
     km: Number(f.km.value),
     minutes: f.minutes.value ? Number(f.minutes.value) : null,
     effort: f.effort.value,
@@ -307,6 +384,8 @@ try {
 }
 if (profile) showPlan();
 else showForm();
+showCoros();
+sync();
 
 navigator.serviceWorker?.register('sw.js');
 navigator.storage?.persist?.();

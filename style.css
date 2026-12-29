@@ -47,6 +47,9 @@ dialog form { margin: 0; }
 .review { padding: 1rem; background: var(--card); border: 2px solid var(--green); border-radius: .75rem; }
 .review p { margin: .5rem 0 0; }
 .review button { width: 100%; margin-top: 1rem; }
+#coros-form { margin-top: .75rem; }
+#coros-actions { margin-top: .75rem; }
+a { color: var(--green); }
 #week-review { margin: 0 0 .75rem; text-align: center; font-weight: 600; }
 #sessions button { grid-column: 1 / -1; min-height: 2.75rem; margin-top: .4rem; background: var(--bg); }
 label { display: grid; gap: .3rem; font-weight: 600; }

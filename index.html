@@ -45,6 +45,19 @@
       <h2>Tes allures</h2>
       <dl id="paces"></dl>
     </section>
+    <section aria-labelledby="coros-title">
+      <h2 id="coros-title">Montre COROS</h2>
+      <p id="coros-status" class="hint" role="status"></p>
+      <form id="coros-form">
+        <p class="hint">Relie ta montre à <a href="https://intervals.icu/settings" target="_blank" rel="noopener">Intervals.icu</a> (gratuit), puis copie ici la clé API affichée en bas de ses réglages. Elle reste sur ce téléphone.</p>
+        <label>Clé API <input type="password" name="key" autocomplete="off" required></label>
+        <button type="submit" class="primary">Connecter</button>
+      </form>
+      <div id="coros-actions" class="actions">
+        <button type="button" id="coros-sync">Importer mes courses</button>
+        <button type="button" id="coros-disconnect">Déconnecter</button>
+      </div>
+    </section>
     <section class="actions">
       <button type="button" id="edit">Modifier mon profil</button>
       <button type="button" id="backup">Sauvegarder</button>
