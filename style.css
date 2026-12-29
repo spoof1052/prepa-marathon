@@ -1,0 +1,71 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f3f6f4, #0f1b18);
+  --card: light-dark(#fff, #182823);
+  --ink: light-dark(#14231f, #e8f0ec);
+  --muted: light-dark(#51655e, #a3b8b0);
+  --line: light-dark(#82958d, #6d837b);
+  --green: light-dark(#173f35, #7fd1b2);
+  --on-green: light-dark(#fff, #0f1b18);
+  --soft: light-dark(#b9cec5, #3b574d);
+  --hard: light-dark(#b23c12, #ff9b70);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 1rem/1.45 system-ui, sans-serif; }
+main {
+  max-width: 34rem;
+  margin: auto;
+  padding: calc(1.5rem + env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom));
+}
+h1 { margin: 0; font-size: 2rem; line-height: 1.1; letter-spacing: -.02em; }
+h2 { margin: 0; font-size: 1.15rem; }
+header p, #week-info, .hint { margin: .3rem 0 0; color: var(--muted); }
+section { margin-top: 1.75rem; }
+ul, ol { list-style: none; margin: 0; padding: 0; }
+#warnings li { margin-top: .75rem; padding-left: .75rem; border-left: 3px solid var(--hard); font-size: .95rem; }
+
+#bars { display: flex; align-items: flex-end; gap: 2px; height: 5rem; }
+#bars i { flex: 1; min-height: 2px; background: var(--soft); border-radius: 2px 2px 0 0; cursor: pointer; }
+#bars i.selected { background: var(--green); }
+.week-nav { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: .75rem 0; text-align: center; }
+.week-nav button { flex: none; width: 3rem; padding: 0; font-size: 1.5rem; }
+
+#sessions li { display: grid; grid-template-columns: 1fr auto; gap: .15rem 1rem; padding: .9rem 1rem; margin-top: .5rem; background: var(--card); border-radius: .75rem; }
+#sessions .today { outline: 2px solid var(--green); }
+#sessions .day { grid-column: 1 / -1; color: var(--muted); font-size: .9rem; }
+#sessions .hard strong { color: var(--hard); }
+#sessions .km { font-weight: 700; font-variant-numeric: tabular-nums; }
+#sessions p { grid-column: 1 / -1; margin: 0; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: .5rem 1rem; margin: .75rem 0 0; }
+dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+form { display: grid; gap: 1.25rem; margin-top: 1.5rem; }
+dialog { width: min(34rem, calc(100% - 2rem)); padding: 1.25rem; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 1rem; }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog form { margin: 0; }
+.review { padding: 1rem; background: var(--card); border: 2px solid var(--green); border-radius: .75rem; }
+.review p { margin: .5rem 0 0; }
+.review button { width: 100%; margin-top: 1rem; }
+#week-review { margin: 0 0 .75rem; text-align: center; font-weight: 600; }
+#sessions button { grid-column: 1 / -1; min-height: 2.75rem; margin-top: .4rem; background: var(--bg); }
+label { display: grid; gap: .3rem; font-weight: 600; }
+fieldset { display: grid; gap: .6rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+legend { padding: 0; font-weight: 600; }
+fieldset .hint { margin: 0; }
+.row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .6rem; }
+.row label { font-weight: 400; }
+input, select, button { font: inherit; color: inherit; }
+input:not([type=checkbox]), select { width: 100%; min-width: 0; min-height: 3rem; padding: 0 .75rem; background: var(--card); border: 1px solid var(--line); border-radius: .6rem; }
+#days { display: grid; grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); }
+#days label, .check { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; font-weight: 400; }
+#days input, .check input { width: 1.35rem; height: 1.35rem; accent-color: var(--green); }
+.error { margin: 0; color: var(--hard); font-weight: 600; }
+.error:empty, .review p:empty, #week-review:empty { display: none; }
+.actions { display: grid; gap: .6rem; }
+button { min-height: 3rem; padding: 0 1rem; background: var(--card); border: 1px solid var(--line); border-radius: .6rem; cursor: pointer; }
+button:disabled { opacity: .35; cursor: default; }
+.primary { background: var(--green); border-color: var(--green); color: var(--on-green); font-weight: 700; }
+.file { margin-top: 1rem; }
+.file input { padding-block: .6rem; }
+:focus-visible { outline: 3px solid var(--hard); outline-offset: 2px; }

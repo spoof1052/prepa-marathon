@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#173f35">
+  <title>Prépa marathon</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="src/app.js"></script>
+</head>
+<body>
+  <main id="plan" hidden>
+    <header>
+      <h1 id="countdown"></h1>
+      <p id="race"></p>
+    </header>
+    <section id="review" class="review" aria-labelledby="review-title" hidden>
+      <h2 id="review-title"></h2>
+      <p id="review-stats"></p>
+      <p><strong id="review-decision"></strong></p>
+      <p id="review-advice"></p>
+      <p id="review-pace"></p>
+      <p id="review-missing" class="hint"></p>
+      <button type="button" id="review-apply" class="primary">Valider et recalculer la suite</button>
+    </section>
+    <ul id="warnings"></ul>
+    <section aria-labelledby="week-title">
+      <div id="bars" aria-hidden="true"></div>
+      <div class="week-nav">
+        <button type="button" id="prev" aria-label="Semaine précédente">‹</button>
+        <div aria-live="polite">
+          <h2 id="week-title"></h2>
+          <p id="week-info"></p>
+        </div>
+        <button type="button" id="next" aria-label="Semaine suivante">›</button>
+      </div>
+      <p id="week-review"></p>
+      <ol id="sessions"></ol>
+      <p id="move" class="hint">Ces jours sont indicatifs : déplace une séance si besoin, en gardant au moins un jour de repos entre deux courses.</p>
+    </section>
+    <section>
+      <h2>Tes allures</h2>
+      <dl id="paces"></dl>
+    </section>
+    <section class="actions">
+      <button type="button" id="edit">Modifier mon profil</button>
+      <button type="button" id="backup">Sauvegarder</button>
+    </section>
+  </main>
+
+  <main id="setup" hidden>
+    <header><h1>Ton marathon</h1></header>
+    <form id="form">
+      <label>Date du marathon <input type="date" name="raceDate" required></label>
+      <label>Début de l’entraînement <input type="date" name="startDate" required></label>
+      <fieldset>
+        <legend>Objectif de temps</legend>
+        <p class="hint">Laisse vide si tu veux simplement finir.</p>
+        <div class="row">
+          <label>Heures <input type="number" inputmode="numeric" name="goalH" min="2" max="8"></label>
+          <label>Minutes <input type="number" inputmode="numeric" name="goalM" min="0" max="59"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Chrono récent</legend>
+        <p class="hint">Si possible une course ou un test couru à fond.</p>
+        <label>Distance (km) <input type="number" inputmode="decimal" name="distanceKm" min="3" max="42.195" step="any" required></label>
+        <div class="row">
+          <label>Heures <input type="number" inputmode="numeric" name="timeH" min="0" max="8"></label>
+          <label>Minutes <input type="number" inputmode="numeric" name="timeM" min="0" max="59" required></label>
+          <label>Secondes <input type="number" inputmode="numeric" name="timeS" min="0" max="59"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Allure de confort au km (facultatif)</legend>
+        <p class="hint">L’allure à laquelle tu peux parler sans être essoufflé. Utile si ton chrono n’était pas couru à fond.</p>
+        <div class="row">
+          <label>Minutes <input type="number" inputmode="numeric" name="comfortM" min="3" max="12"></label>
+          <label>Secondes <input type="number" inputmode="numeric" name="comfortS" min="0" max="59"></label>
+        </div>
+      </fieldset>
+      <label>Kilomètres par semaine en ce moment <input type="number" inputmode="decimal" name="weeklyKm" min="10" max="150" step="any" required></label>
+      <label>Plus longue sortie récente (km) <input type="number" inputmode="decimal" name="longestRunKm" min="3" max="42.195" step="any" required></label>
+      <fieldset>
+        <legend>Jours d’entraînement (3 à 6)</legend>
+        <p class="hint">Avec 3 séances, garde un jour de repos entre deux courses, y compris du dimanche au lundi.</p>
+        <div id="days"></div>
+      </fieldset>
+      <label>Jour de la sortie longue <select name="longRunDay"></select></label>
+      <p id="error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Créer mon programme</button>
+        <button type="button" id="cancel">Annuler</button>
+        <label class="file">Restaurer une sauvegarde <input type="file" id="restore" accept="application/json,.json"></label>
+      </div>
+    </form>
+  </main>
+
+  <dialog id="log" aria-labelledby="log-title">
+    <form id="log-form" method="dialog">
+      <h2 id="log-title"></h2>
+      <div class="row">
+        <label>Distance (km) <input type="number" inputmode="decimal" name="km" min="0.1" max="100" step="any" required></label>
+        <label>Durée (minutes) <input type="number" inputmode="decimal" name="minutes" min="1" step="any"></label>
+      </div>
+      <label>Ressenti
+        <select name="effort">
+          <option value="easy">Facile</option>
+          <option value="ok" selected>Correct</option>
+          <option value="hard">Difficile</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="pain"> J’ai eu une douleur</label>
+      <p id="log-error" class="error" role="alert"></p>
+      <div class="actions">
+        <button type="submit" class="primary">Enregistrer</button>
+        <button type="button" id="log-delete">Effacer cette séance</button>
+        <button type="button" id="log-cancel">Annuler</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
