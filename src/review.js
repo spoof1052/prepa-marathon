@@ -23,6 +23,11 @@ const DECISIONS = {
     title: 'On réduit un peu',
     advice: 'Tu as couru moins de 60 % du volume prévu : la suite repart légèrement plus bas, sans rattrapage.',
   },
+  FAST: {
+    adjust: { week: 1, trend: 1, easyOnly: true },
+    title: 'On ralentit les footings',
+    advice: 'Tes footings ressemblent à des séances rapides : le volume n’augmente pas la semaine prochaine et tout se court en allure facile. C’est la lenteur qui construit l’endurance.',
+  },
   HOLD: {
     adjust: { week: 1, trend: 1, easyOnly: false },
     title: 'On stabilise',
@@ -56,17 +61,22 @@ export function reviewWeek(week, logs, paces) {
   const ratio = doneKm / week.targetKm;
   const hard = done.filter((log) => log.effort === 'hard').length;
 
+  const easy = done.filter((log) => ['easy', 'long'].includes(log.type));
+  const timed = easy.filter((log) => log.minutes);
+  const pulsed = easy.filter((log) => log.hr && log.hrMax);
+  const sum = (runs, value) => runs.reduce((total, log) => total + value(log), 0);
+  const easyPace = timed.length ? (sum(timed, (log) => log.minutes) * 60) / sum(timed, (log) => log.km) : Infinity;
+  const pulse = pulsed.length ? sum(pulsed, (log) => (log.hr / log.hrMax) * log.km) / sum(pulsed, (log) => log.km) : 0;
+
   let code = 'PROGRESS';
   if (done.some((log) => log.pain)) code = 'PAIN';
   else if (!done.length) code = 'MISSED';
   else if (hard > done.length / 2) code = 'TIRED';
   else if (ratio < 0.6) code = 'PARTIAL';
+  else if (easyPace < paces.easy.min * 0.93 || pulse > 0.85) code = 'FAST';
   else if (ratio < 0.85) code = 'HOLD';
   else if (ratio > 1.2) code = 'OVER';
 
-  const easy = done.filter((log) => log.minutes && ['easy', 'long'].includes(log.type));
-  const easyKm = easy.reduce((total, log) => total + log.km, 0);
-  const easyPace = easyKm ? (easy.reduce((total, log) => total + log.minutes, 0) * 60) / easyKm : null;
   return {
     code,
     doneKm,
@@ -75,8 +85,13 @@ export function reviewWeek(week, logs, paces) {
     unratedCount: done.filter((log) => !log.effort).length,
     plannedCount: week.sessions.length,
     paceNote:
-      easyPace && easyPace < paces.easy.min - 5
+      easyPace < paces.easy.min - 5
         ? `Tes footings sont trop rapides : ${formatPace(easyPace)} en moyenne. Reste au-dessus de ${formatPace(paces.easy.min)}.`
+        : '',
+    // Repère courant : un footing reste sous 80 % de la fréquence cardiaque maximale.
+    pulseNote:
+      pulse > 0.8
+        ? `Ton cardio est monté trop haut en footing : ${Math.round(pulse * 100)} % de ton maximum. Reste sous ${Math.round(pulsed.at(-1).hrMax * 0.8)} battements par minute, quitte à marcher un peu.`
         : '',
   };
 }

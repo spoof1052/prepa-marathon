@@ -1,5 +1,5 @@
 // Les courses COROS sont lues dans Intervals.icu, qui les reçoit de la montre.
-const FIELDS = 'id,start_date_local,type,source,distance,moving_time,total_elevation_gain,icu_rpe';
+const FIELDS = 'id,start_date_local,type,source,distance,moving_time,total_elevation_gain,icu_rpe,average_heartrate,athlete_max_hr';
 const toDay = (iso) => Date.parse(`${iso}T00:00:00Z`) / 86400000;
 
 export async function fetchActivities(key, oldest) {
@@ -29,6 +29,8 @@ function toRun(activity) {
     km,
     minutes: pace >= 2 && pace <= 20 ? minutes : null,
     climb: Math.round(activity.total_elevation_gain ?? 0),
+    hr: activity.average_heartrate ?? null,
+    hrMax: activity.athlete_max_hr ?? null, // maximum réglé dans Intervals.icu
     effort: effortFrom(activity.icu_rpe),
     pain: false,
   };
@@ -41,6 +43,7 @@ function merge(a, b) {
     km: Math.round((a.km + b.km) * 100) / 100,
     minutes: a.minutes && b.minutes ? Math.round((a.minutes + b.minutes) * 10) / 10 : null,
     climb: (a.climb ?? 0) + b.climb,
+    hr: a.hr && b.hr ? Math.round((a.hr * a.km + b.hr * b.km) / (a.km + b.km)) : null,
     effort: [a.effort, b.effort].includes('hard') ? 'hard' : (a.effort ?? b.effort),
   };
 }

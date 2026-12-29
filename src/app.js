@@ -32,8 +32,9 @@ const formatKm = (km) => `${km.toLocaleString('fr-FR', { maximumFractionDigits: 
 
 let profile = null;
 let logs = {}; // séances courues, par date prévue
-let reviews = {}; // bilans validés, par lundi de la semaine analysée
+let reviews = {}; // bilans faits, par lundi de la semaine analysée
 let ignored = []; // courses importées puis effacées
+let seen = ''; // lundi de la dernière semaine dont les conseils ont été lus
 let plan = null;
 let selected = 0; // semaine affichée
 let month = ''; // mois affiché dans le calendrier
@@ -41,7 +42,7 @@ let day = ''; // jour choisi dans le calendrier
 let shownOn = ''; // date du dernier affichage, pour suivre le changement de jour
 let lastSync = 0;
 
-const state = () => ({ profile, logs, reviews, ignored });
+const state = () => ({ profile, logs, reviews, ignored, seen });
 
 function el(tag, text, className = '') {
   const node = document.createElement(tag);
@@ -87,6 +88,7 @@ function sessionCard(s) {
   if (log) {
     const parts = [log.date && log.date !== s.date ? `Courue ${longDay(log.date)}` : 'Courue', formatKm(log.km)];
     if (log.minutes) parts.push(formatPace((log.minutes * 60) / log.km));
+    if (log.hr) parts.push(`${log.hr} bpm`);
     if (log.climb) parts.push(`${log.climb} m D+`);
     parts.push(log.effort ? `ressenti ${EFFORTS[log.effort]}` : 'ressenti à préciser');
     if (log.pain) parts.push('douleur');
@@ -121,7 +123,7 @@ function showWeek(index) {
   ].join(' · ');
   const review = reviews[week.startDate];
   $('week-review').textContent = review
-    ? `Bilan : ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}. ${describe(review.code).title}.`
+    ? `${formatKm(review.doneKm)} courus sur ${formatKm(review.plannedKm)}. ${describe(review.code).title}.`
     : '';
   $('sessions').replaceChildren(...[...week.sessions, ...extraRuns(week, logs)].map(sessionCard));
 }
@@ -279,9 +281,18 @@ function openLog(session) {
   $('log').showModal();
 }
 
-// Une semaine modifiée après son bilan doit être analysée à nouveau.
-const withoutReviews = (mondays) =>
-  Object.fromEntries(Object.entries(reviews).filter(([monday]) => !mondays.includes(monday)));
+// Une semaine modifiée après son bilan est analysée à nouveau, ainsi que les suivantes qui en dépendent.
+const reviewsBefore = (monday) => Object.fromEntries(Object.entries(reviews).filter(([key]) => key < monday));
+
+// Analyse chaque semaine terminée et adapte aussitôt la suite du programme.
+function applyReviews() {
+  let changed = false;
+  for (let week; (week = weekToReview(plan.weeks, logs, reviews, today())); changed = true) {
+    const { code, doneKm, plannedKm } = reviewWeek(week, logs, plan.paces);
+    load({ ...state(), reviews: { ...reviews, [week.startDate]: { code, doneKm, plannedKm } } });
+  }
+  if (changed) save(state());
+}
 
 function saveLog(log) {
   const { date } = $('log-form').dataset;
@@ -290,32 +301,39 @@ function saveLog(log) {
   save({
     ...state(),
     logs: nextLogs,
-    reviews: withoutReviews([plan.weeks[weekIndexOf(date)].startDate]),
+    reviews: reviewsBefore(plan.weeks[weekIndexOf(date)].startDate),
     ignored: log ? ignored : [...ignored, ...(logs[date].ids ?? [])],
   });
+  applyReviews();
   $('log').close();
   // La carte a été redessinée : on rend le focus à son nouveau bouton.
   document.querySelector(`#app > main:not([hidden]) [data-log="${date}"]`)?.focus({ preventScroll: true });
-  toast(!log ? 'Course effacée.' : $('review').hidden ? 'Course enregistrée.' : 'Course enregistrée. Ton bilan est prêt dans Semaine.');
+  toast(!log ? 'Course effacée.' : $('review').hidden ? 'Course enregistrée.' : 'Course enregistrée. Tes conseils sont dans Semaine.');
 }
 
 function showReview() {
-  const week = weekToReview(plan.weeks, logs, reviews, today());
-  $('review').hidden = $('review-dot').hidden = !week;
-  if (!week) return;
+  const week = plan.weeks.findLast((w) => reviews[w.startDate]);
+  $('review').hidden = $('review-dot').hidden = !week || week.startDate <= seen;
+  if ($('review').hidden) return;
+  const { code, doneKm, plannedKm } = reviews[week.startDate];
   const review = reviewWeek(week, logs, plan.paces);
   const missing = review.plannedCount - review.doneCount;
-  $('review-title').textContent = `Bilan de la semaine ${week.number}`;
+  $('review-title').textContent = `Tes conseils après la semaine ${week.number}`;
   $('review-stats').textContent =
-    `${plural(review.doneCount, 'séance')} sur ${review.plannedCount} · ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}`;
-  $('review-decision').textContent = describe(review.code).title;
-  $('review-advice').textContent = describe(review.code).advice;
+    `${plural(review.doneCount, 'séance')} sur ${review.plannedCount} · ${formatKm(doneKm)} sur ${formatKm(plannedKm)}`;
+  $('review-decision').textContent = describe(code).title;
+  $('review-advice').textContent = describe(code).advice;
   $('review-pace').textContent = review.paceNote;
+  $('review-pulse').textContent = review.pulseNote;
+  const next = plan.weeks[week.number];
+  const hard = next.sessions.filter((s) => 'fastKm' in s).length;
+  $('review-next').textContent =
+    `Semaine ${next.number} : ${formatKm(next.targetKm)} en ${plural(next.sessions.filter((s) => s.type !== 'race').length, 'séance')}, ${hard ? `dont ${plural(hard, 'séance')} rapide${hard > 1 ? 's' : ''}` : 'uniquement en allure facile'}${next.phase === 'race' ? ', puis le marathon' : ''}. Ton programme est à jour.`;
   const notes = [];
   if (missing)
-    notes.push(`${missing} séance${missing > 1 ? 's' : ''} sans saisie, comptée${missing > 1 ? 's' : ''} comme manquée${missing > 1 ? 's' : ''}. Si tu as couru, note-la avant de valider.`);
+    notes.push(`${missing} séance${missing > 1 ? 's' : ''} sans saisie, comptée${missing > 1 ? 's' : ''} comme manquée${missing > 1 ? 's' : ''}. Si tu as couru, note-la : les conseils et le programme seront recalculés.`);
   if (review.unratedCount)
-    notes.push(`Ressenti à préciser pour ${review.unratedCount} course${review.unratedCount > 1 ? 's' : ''} : la montre ne connaît ni ta fatigue ni tes douleurs.`);
+    notes.push(`Ressenti à préciser pour ${plural(review.unratedCount, 'course')} : la montre ne connaît ni ta fatigue ni tes douleurs.`);
   $('review-missing').textContent = notes.join(' ');
   $('review-open').hidden = !notes.length;
   $('review-open').onclick = () => {
@@ -323,11 +341,8 @@ function showReview() {
     $('week-title').scrollIntoView({ block: 'center' });
   };
   $('review-apply').onclick = () => {
-    const { code, doneKm, plannedKm } = review;
-    save({ ...state(), reviews: { ...reviews, [week.startDate]: { code, doneKm, plannedKm } } });
-    showWeek(Math.min(week.number, plan.weeks.length - 1));
+    save({ ...state(), seen: week.startDate });
     scrollTo(0, 0);
-    toast('Programme recalculé.');
   };
 }
 
@@ -424,10 +439,10 @@ function readForm() {
 }
 
 function load(data) {
-  const { profile: p, logs: l = {}, reviews: r = {}, ignored: i = [] } = data;
+  const { profile: p, logs: l = {}, reviews: r = {}, ignored: i = [], seen: n = '' } = data;
   Object.values(l).forEach(validateLog);
   plan = generatePlan(p, adjustmentsFrom(r));
-  [profile, logs, reviews, ignored] = [p, l, r, i];
+  [profile, logs, reviews, ignored, seen] = [p, l, r, i, n];
 }
 
 // Le programme est toujours recalculé : seuls le profil, les séances courues et les bilans sont enregistrés.
@@ -447,7 +462,8 @@ function showCoros(message = '') {
 
 async function sync() {
   const key = localStorage.getItem(COROS_KEY);
-  if (!key || !profile) return;
+  if (!profile) return;
+  if (!key) return applyReviews();
   lastSync = Date.now();
   $('coros-sync').disabled = true;
   showCoros('Import en cours…');
@@ -462,9 +478,11 @@ async function sync() {
     }
     const result = importRuns({ weeks: plan.weeks, logs, ignored, startDate: profile.startDate, activities });
     if (result.count) {
-      save({ ...state(), logs: result.logs, reviews: withoutReviews(result.changedWeeks) });
+      save({ ...state(), logs: result.logs, reviews: reviewsBefore(result.changedWeeks.sort()[0]) });
       toast(`${plural(result.count, 'course')} importée${result.count > 1 ? 's' : ''} de ta montre.`);
     }
+    // Seulement après un import réussi : hors ligne, des courses pas encore reçues passeraient pour manquées.
+    applyReviews();
     const messages = [
       result.count ? `${plural(result.count, 'course')} importée${result.count > 1 ? 's' : ''}.` : 'Aucune nouvelle course.',
     ];
@@ -505,6 +523,7 @@ async function restore(event) {
       save(restored);
       goToToday();
       toast('Copie restaurée.');
+      sync();
     }
   } catch {
     toast('Cette copie est illisible ou invalide. Tes données n’ont pas changé.');
@@ -534,6 +553,7 @@ form.onsubmit = (event) => {
     goToToday();
     location.hash = '#semaine';
     scrollTo(0, 0);
+    sync();
   } catch (error) {
     $('error').textContent = error.message;
   }
@@ -579,7 +599,10 @@ $('coros-disconnect').onclick = () => {
 // L'application installée reste ouverte en arrière-plan : on se met à jour à son retour.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden || $('app').hidden || $('log').open) return;
-  if (shownOn !== today()) goToToday();
+  if (shownOn !== today()) {
+    goToToday();
+    lastSync = 0;
+  }
   if (Date.now() - lastSync > 600000) sync();
 });
 $('log-cancel').onclick = () => $('log').close();

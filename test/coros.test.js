@@ -17,6 +17,8 @@ const run = (day, km = 5, extra = {}) => ({
   distance: km * 1000,
   moving_time: km * 420,
   total_elevation_gain: 42.4,
+  average_heartrate: 150,
+  athlete_max_hr: 200,
   ...extra,
 });
 const go = (activities, logs = {}, ignored = []) =>
@@ -28,7 +30,7 @@ test('une course devient une séance courue', () => {
   assert.equal(count, 1);
   assert.deepEqual(changedWeeks, ['2027-01-04']);
   assert.deepEqual(logs, {
-    '2027-01-05': { ids: ['i05-5'], date: '2027-01-05', km: 5, minutes: 35, climb: 42, effort: null, pain: false },
+    '2027-01-05': { ids: ['i05-5'], date: '2027-01-05', km: 5, minutes: 35, climb: 42, hr: 150, hrMax: 200, effort: null, pain: false },
   });
   Object.values(logs).forEach(validateLog);
 });
@@ -64,6 +66,7 @@ test('deux courses le même jour s’additionnent, même importées séparément
   assert.equal(together['2027-01-05'].km, 7);
   assert.equal(together['2027-01-05'].minutes, 49);
   assert.equal(together['2027-01-05'].climb, 84);
+  assert.equal(together['2027-01-05'].hr, 150);
   assert.equal(together['2027-01-05'].effort, 'hard');
 });
 

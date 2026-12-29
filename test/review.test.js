@@ -36,6 +36,19 @@ test('décision selon la semaine courue', () => {
   assert.equal(codeFor({ ...logAll(week, { effort: 'hard' }), [b]: { ...all[b], pain: true } }), 'PAIN');
 });
 
+test('des footings courus trop vite ou cardio trop haut bloquent la hausse', () => {
+  const week = original.weeks[0];
+  const review = (change) => reviewWeek(week, logAll(week, change), original.paces);
+  assert.equal(review({ minutes: 28 }).code, 'FAST'); // 5:36/km au lieu de 6:45
+  assert.equal(review({ minutes: 33 }).code, 'PROGRESS'); // un peu vite : simple conseil
+  assert.equal(review({ minutes: 36, hr: 175, hrMax: 200 }).code, 'FAST');
+  const warm = review({ minutes: 36, hr: 165, hrMax: 200 });
+  assert.equal(warm.code, 'PROGRESS');
+  assert.match(warm.pulseNote, /sous 160/);
+  assert.equal(review({ minutes: 36, hr: 150, hrMax: 200 }).pulseNote, '');
+  assert.equal(review({ minutes: 28, pain: true }).code, 'PAIN');
+});
+
 test('les footings trop rapides sont signalés', () => {
   const week = original.weeks[0]; // trois séances de 5 km, allure facile dès 6:45
   assert.match(reviewWeek(week, logAll(week, { minutes: 30 }), original.paces).paceNote, /6:00/);
@@ -44,7 +57,7 @@ test('les footings trop rapides sont signalés', () => {
 });
 
 test('le recalcul ne touche jamais le passé et ne rattrape pas les kilomètres', () => {
-  for (const code of ['PAIN', 'MISSED', 'TIRED', 'PARTIAL', 'HOLD', 'OVER'])
+  for (const code of ['PAIN', 'MISSED', 'TIRED', 'PARTIAL', 'FAST', 'HOLD', 'OVER'])
     for (let i = 0; i < original.weeks.length - 1; i++) {
       const { weeks } = planAfter(i, code);
       const label = `${code} semaine ${i + 1}`;
