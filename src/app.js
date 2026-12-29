@@ -1,4 +1,5 @@
 import { formatPace, generatePlan } from './plan.js';
+import { monthOf, monthWeeks, shiftMonth } from './calendar.js';
 import { fetchActivities, importRuns } from './coros.js';
 import { adjustmentsFrom, describe, extraRuns, reviewWeek, validateLog, weekToReview } from './review.js';
 
@@ -23,15 +24,21 @@ const fields = form.elements;
 const utc = (iso) => Date.parse(`${iso}T00:00:00Z`);
 const today = () => new Date().toLocaleDateString('sv');
 const formatDate = (iso, options) =>
-  new Date(utc(iso)).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' });
-const formatKm = (km) => `${km.toLocaleString('fr-FR', { maximumFractionDigits: 3 })} km`;
+  new Date(utc(iso)).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' }).replace(/(^| )1 (?=\p{L})/u, '$11er ');
+const longDay = (iso) => formatDate(iso, { weekday: 'long', day: 'numeric', month: 'long' });
+const dayMonth = (iso) => formatDate(iso, { day: 'numeric', month: 'long' });
+const plural = (n, word) => `${n.toLocaleString('fr-FR')} ${word}${n > 1 ? 's' : ''}`;
+const formatKm = (km) => `${km.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}\u00a0km`;
 
 let profile = null;
 let logs = {}; // séances courues, par date prévue
 let reviews = {}; // bilans validés, par lundi de la semaine analysée
 let ignored = []; // courses importées puis effacées
 let plan = null;
-let selected = 0;
+let selected = 0; // semaine affichée
+let month = ''; // mois affiché dans le calendrier
+let day = ''; // jour choisi dans le calendrier
+let shownOn = ''; // date du dernier affichage, pour suivre le changement de jour
 let lastSync = 0;
 
 const state = () => ({ profile, logs, reviews, ignored });
@@ -43,15 +50,72 @@ function el(tag, text, className = '') {
   return node;
 }
 
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+const rows = (pairs) => pairs.flatMap(([name, value]) => [el('dt', name), el('dd', value)]);
+const kind = (session) => ('fastKm' in session ? 'hard' : session.type);
+const weekIndexOf = (date) => Math.max(0, plan.weeks.findLastIndex((w) => w.startDate <= date));
+const allRuns = () => plan.weeks.flatMap((w) => [...w.sessions, ...extraRuns(w, logs)]);
+
+function duration(session) {
+  const { easy } = plan.paces;
+  const fastKm = session.type === 'race' ? session.km : (session.fastKm ?? 0);
+  const fastPace = plan.paces[session.type === 'race' ? 'marathon' : session.type];
+  const seconds = (session.km - fastKm) * ((easy.min + easy.max) / 2) + (fastKm ? fastKm * fastPace : 0);
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${String(minutes % 60).padStart(2, '0')}` : ''}`;
+}
+
+function sessionCard(s) {
+  const li = el('li', '', kind(s) === 'hard' ? 'hard' : '');
+  const isToday = s.date === today();
+  li.classList.toggle('today', isToday);
+  li.append(
+    el('span', isToday ? `Aujourd’hui, ${longDay(s.date)}` : longDay(s.date), 'day'),
+    el('strong', TYPES[s.type]),
+    el('span', formatKm(s.km), 'km'),
+  );
+  const log = logs[s.date];
+  if (s.description) li.append(el('p', s.description));
+  if (!log && s.type !== 'extra') li.append(el('p', `Environ ${duration(s)}.`, 'hint'));
+  if (log) {
+    const parts = [log.date && log.date !== s.date ? `Courue ${longDay(log.date)}` : 'Courue', formatKm(log.km)];
+    if (log.minutes) parts.push(formatPace((log.minutes * 60) / log.km));
+    if (log.climb) parts.push(`${log.climb} m D+`);
+    parts.push(log.effort ? `ressenti ${EFFORTS[log.effort]}` : 'ressenti à préciser');
+    if (log.pain) parts.push('douleur');
+    const done = el('p', '', 'done');
+    done.append(icon('check'), el('span', parts.join(' · ')));
+    li.append(done);
+  }
+  // Dès le lundi : une séance peut être avancée dans la semaine.
+  const opensOn = s.type === 'race' ? s.date : plan.weeks[weekIndexOf(s.date)].startDate;
+  if (opensOn <= today()) {
+    const button = el('button', log ? 'Modifier' : 'J’ai couru', log || s.date > today() ? '' : 'primary');
+    button.dataset.log = s.date;
+    button.type = 'button';
+    button.setAttribute('aria-label', `${button.textContent}, ${TYPES[s.type]} du ${longDay(s.date)}`);
+    button.onclick = () => openLog(s);
+    li.append(button);
+  }
+  return li;
+}
+
 function showWeek(index) {
   selected = index;
   const week = plan.weeks[index];
-  [...$('bars').children].forEach((bar, i) => bar.classList.toggle('selected', i === index));
   $('prev').disabled = index === 0;
   $('next').disabled = index === plan.weeks.length - 1;
   $('week-title').textContent = `Semaine ${week.number} sur ${plan.weeks.length}`;
+  const sunday = new Date(utc(week.startDate) + 6 * 86400000).toISOString().slice(0, 10);
+  $('week-dates').textContent = `Du ${dayMonth(week.startDate)} au ${dayMonth(sunday)}`;
   $('week-info').textContent = [
-    `Dès le ${formatDate(week.startDate, { day: 'numeric', month: 'long' })}`,
     week.cutback ? 'Semaine allégée' : PHASES[week.phase],
     formatKm(week.targetKm) + (week.phase === 'race' ? ' avant la course' : ''),
   ].join(' · ');
@@ -59,45 +123,153 @@ function showWeek(index) {
   $('week-review').textContent = review
     ? `Bilan : ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}. ${describe(review.code).title}.`
     : '';
-  $('sessions').replaceChildren(
-    ...[...week.sessions, ...extraRuns(week, logs)].map((s) => {
-      const li = el('li', '', 'fastKm' in s ? 'hard' : '');
-      li.classList.toggle('today', s.date === today());
-      const day = formatDate(s.date, { weekday: 'long', day: 'numeric', month: 'long' });
-      li.append(
-        el('span', s.date === today() ? `Aujourd’hui, ${day}` : day, 'day'),
-        el('strong', TYPES[s.type]),
-        el('span', formatKm(s.km), 'km'),
-        el('p', s.description ?? ''),
-      );
-      const log = logs[s.date];
-      if (log) {
-        const parts = [`Couru : ${formatKm(log.km)}`];
-        if (log.minutes) parts.push(formatPace((log.minutes * 60) / log.km));
-        if (log.climb) parts.push(`${log.climb} m D+`);
-        parts.push(EFFORTS[log.effort] ?? 'ressenti à préciser');
-        if (log.pain) parts.push('douleur');
-        li.append(el('p', parts.join(' · '), 'done'));
-      }
-      // Dès le lundi : une séance peut être avancée dans la semaine.
-      if (s.type !== 'race' && week.startDate <= today()) {
-        const button = el('button', log ? 'Modifier' : 'J’ai couru');
-        button.type = 'button';
-        button.setAttribute('aria-label', `${button.textContent}, ${TYPES[s.type]} du ${day}`);
-        button.onclick = () => openLog(s, day);
-        li.append(button);
-      }
-      return li;
-    }),
-  );
+  $('sessions').replaceChildren(...[...week.sessions, ...extraRuns(week, logs)].map(sessionCard));
 }
 
-function openLog(session, day) {
+function showDay(date) {
+  day = date;
+  for (const cell of $('month-days').querySelectorAll('button')) cell.setAttribute('aria-pressed', cell.dataset.date === date);
+  const runs = allRuns().filter((s) => s.date === date);
+  $('day-title').textContent = date && !runs.length ? `${longDay(date)} : repos` : '';
+  $('day-sessions').replaceChildren(...runs.map(sessionCard));
+}
+
+function showMonth(value) {
+  month = value;
+  const runs = new Map(allRuns().filter((s) => monthOf(s.date) === month).map((s) => [s.date, s]));
+  const planned = [...runs.values()].filter((s) => s.type !== 'extra');
+  const doneKm = [...runs.keys()].reduce((total, date) => total + (logs[date]?.km ?? 0), 0);
+  $('month-title').textContent = formatDate(`${month}-01`, { month: 'long', year: 'numeric' }).replace(/^./, (c) => c.toUpperCase());
+  $('month-info').textContent = [
+    plural(planned.length, 'course'),
+    (doneKm ? `${formatKm(doneKm)} sur ` : '') + formatKm(planned.reduce((total, s) => total + s.km, 0)),
+  ].join(' · ');
+  $('month-prev').disabled = month <= monthOf(plan.weeks[0].sessions[0]?.date ?? profile.startDate);
+  $('month-next').disabled = month >= monthOf(profile.raceDate);
+  $('month-today').hidden = month === monthOf(today()) || !hasMonth(monthOf(today()));
+  $('month-days').replaceChildren(
+    ...monthWeeks(month).map((week) => {
+      const tr = document.createElement('tr');
+      tr.append(
+        ...week.map((date) => {
+          const td = document.createElement('td');
+          if (!date) return td;
+          const run = runs.get(date);
+          const cell = el(run ? 'button' : 'span', '', 'cell');
+          cell.append(el('span', Number(date.slice(8)), 'num'));
+          if (date === today()) cell.setAttribute('aria-current', 'date');
+          if (run) {
+            const log = logs[date];
+            const missed = !log && date < today();
+            cell.type = 'button';
+            cell.dataset.date = date;
+            cell.classList.add(missed ? 'missed' : kind(run));
+            cell.append(el('span', (log?.km ?? run.km).toLocaleString('fr-FR', { maximumFractionDigits: 1 }), 'km'));
+            if (log) cell.append(icon('check'));
+            cell.setAttribute(
+              'aria-label',
+              `${longDay(date)}, ${TYPES[run.type]}, ${formatKm(log?.km ?? run.km)}${log ? ', courue' : missed ? ', non notée' : ''}`,
+            );
+            cell.onclick = () => showDay(date);
+          }
+          td.append(cell);
+          return td;
+        }),
+      );
+      return tr;
+    }),
+  );
+  // Le jour choisi suit le mois affiché : le marathon, sinon la prochaine course, sinon la première du mois.
+  const dates = [...runs.keys()].sort();
+  const best = runs.has(profile.raceDate) ? profile.raceDate : (dates.find((date) => date >= today()) ?? dates[0] ?? '');
+  showDay(runs.has(day) ? day : best);
+}
+
+const hasMonth = (value) => value >= monthOf(profile.startDate) && value <= monthOf(profile.raceDate);
+
+const doneKmOf = (week) => [...week.sessions, ...extraRuns(week, logs)].reduce((total, s) => total + (logs[s.date]?.km ?? 0), 0);
+
+function showChartWeek(index) {
+  const week = plan.weeks[index];
+  $('chart-week').value = index;
+  [...$('bars').children].forEach((bar, i) => bar.classList.toggle('selected', i === index));
+  const done = doneKmOf(week);
+  const text = `Semaine ${week.number}, dès le ${dayMonth(week.startDate)} : ${formatKm(week.targetKm)} prévus${done ? `, ${formatKm(done)} courus` : ''}`;
+  $('chart-info').textContent = text;
+  $('chart-week').setAttribute('aria-valuetext', text);
+}
+
+function showProgress() {
+  const done = Object.values(logs);
+  $('stats').replaceChildren(
+    ...[
+      [done.length > 1 ? 'courses faites' : 'course faite', String(done.length)],
+      ['au total', formatKm(Math.round(done.reduce((total, log) => total + log.km, 0)))],
+      ['plus longue course', formatKm(Math.max(0, ...done.map((log) => log.km)))],
+    ].map((pair) => {
+      const div = document.createElement('div');
+      div.append(...rows([pair]));
+      return div;
+    }),
+  );
+  const max = Math.max(...plan.weeks.map((w) => Math.max(w.targetKm, doneKmOf(w))));
+  $('chart-max').textContent = formatKm(max);
+  $('chart-start').textContent = formatDate(profile.startDate, { day: 'numeric', month: 'short' });
+  $('chart-end').textContent = formatDate(profile.raceDate, { day: 'numeric', month: 'short' });
+  $('chart-week').max = plan.weeks.length - 1;
+  $('bars').replaceChildren(
+    ...plan.weeks.map((w) => {
+      const column = document.createElement('div');
+      for (const [className, km] of [['planned', w.targetKm], ['long', doneKmOf(w)]]) {
+        const bar = el('i', '', className);
+        bar.style.height = `${(km / max) * 100}%`;
+        column.append(bar);
+      }
+      return column;
+    }),
+  );
+  showChartWeek(selected);
+  const { easy, marathon, threshold, interval } = plan.paces;
+  $('paces').replaceChildren(
+    ...rows([
+      ['Footing et sortie longue', `${formatPace(easy.min).replace('/km', '')} à ${formatPace(easy.max)}`],
+      ['Allure marathon', formatPace(marathon)],
+      ['Seuil', formatPace(threshold)],
+      ['Fractionné', formatPace(interval)],
+    ]),
+  );
+  $('notes').hidden = !plan.warnings.length;
+  $('warnings').replaceChildren(...plan.warnings.map((w) => el('li', w.message)));
+}
+
+function showHeader() {
+  const daysLeft = Math.round((utc(profile.raceDate) - utc(today())) / 86400000);
+  $('countdown').textContent =
+    daysLeft > 1 ? `J-${daysLeft}` : daysLeft === 1 ? 'C’est demain' : daysLeft === 0 ? 'C’est aujourd’hui' : 'Marathon terminé';
+  $('countdown').className = daysLeft > 1 ? '' : 'words';
+  $('race').textContent = `Marathon le ${formatDate(profile.raceDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`;
+  const run = plan.weeks.flatMap((w) => w.sessions).find((s) => s.date >= today() && !logs[s.date]);
+  $('next-run').hidden = !run;
+  if (!run) return;
+  const wait = Math.round((utc(run.date) - utc(today())) / 86400000);
+  $('next-title').textContent = `${TYPES[run.type]}, ${formatKm(run.km)}`;
+  $('next-info').textContent =
+    `${wait === 0 ? 'Aujourd’hui' : wait === 1 ? 'Demain' : longDay(run.date).replace(/^./, (c) => c.toUpperCase())}, environ ${duration(run)}`;
+}
+
+let toastTimer;
+function toast(message) {
+  $('toast').textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').textContent = ''), 5000);
+}
+
+function openLog(session) {
   const log = logs[session.date];
   const f = $('log-form');
   f.reset();
   f.dataset.date = session.date;
-  $('log-title').textContent = `${TYPES[session.type]}, ${day}`;
+  $('log-title').textContent = `${TYPES[session.type]}, ${longDay(session.date)}`;
   $('log-error').textContent = '';
   f.elements.km.value = log?.km ?? session.km;
   f.elements.minutes.value = log?.minutes ?? '';
@@ -115,26 +287,27 @@ function saveLog(log) {
   const { date } = $('log-form').dataset;
   const nextLogs = { ...logs, [date]: log };
   if (!log) delete nextLogs[date];
-  const week = plan.weeks.findLastIndex((w) => w.startDate <= date);
   save({
     ...state(),
     logs: nextLogs,
-    reviews: withoutReviews([plan.weeks[week].startDate]),
+    reviews: withoutReviews([plan.weeks[weekIndexOf(date)].startDate]),
     ignored: log ? ignored : [...ignored, ...(logs[date].ids ?? [])],
   });
-  showWeek(week);
   $('log').close();
+  // La carte a été redessinée : on rend le focus à son nouveau bouton.
+  document.querySelector(`#app > main:not([hidden]) [data-log="${date}"]`)?.focus({ preventScroll: true });
+  toast(!log ? 'Course effacée.' : $('review').hidden ? 'Course enregistrée.' : 'Course enregistrée. Ton bilan est prêt dans Semaine.');
 }
 
 function showReview() {
   const week = weekToReview(plan.weeks, logs, reviews, today());
-  $('review').hidden = !week;
+  $('review').hidden = $('review-dot').hidden = !week;
   if (!week) return;
   const review = reviewWeek(week, logs, plan.paces);
   const missing = review.plannedCount - review.doneCount;
   $('review-title').textContent = `Bilan de la semaine ${week.number}`;
   $('review-stats').textContent =
-    `${review.doneCount} séance${review.doneCount > 1 ? 's' : ''} sur ${review.plannedCount} · ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}`;
+    `${plural(review.doneCount, 'séance')} sur ${review.plannedCount} · ${formatKm(review.doneKm)} sur ${formatKm(review.plannedKm)}`;
   $('review-decision').textContent = describe(review.code).title;
   $('review-advice').textContent = describe(review.code).advice;
   $('review-pace').textContent = review.paceNote;
@@ -144,53 +317,74 @@ function showReview() {
   if (review.unratedCount)
     notes.push(`Ressenti à préciser pour ${review.unratedCount} course${review.unratedCount > 1 ? 's' : ''} : la montre ne connaît ni ta fatigue ni tes douleurs.`);
   $('review-missing').textContent = notes.join(' ');
+  $('review-open').hidden = !notes.length;
+  $('review-open').onclick = () => {
+    showWeek(week.number - 1);
+    $('week-title').scrollIntoView({ block: 'center' });
+  };
   $('review-apply').onclick = () => {
     const { code, doneKm, plannedKm } = review;
     save({ ...state(), reviews: { ...reviews, [week.startDate]: { code, doneKm, plannedKm } } });
     showWeek(Math.min(week.number, plan.weeks.length - 1));
     scrollTo(0, 0);
+    toast('Programme recalculé.');
   };
 }
 
-function showPlan() {
-  $('setup').hidden = true;
-  $('plan').hidden = false;
-  const daysLeft = Math.round((utc(profile.raceDate) - utc(today())) / 86400000);
-  $('countdown').textContent =
-    daysLeft > 1 ? `J-${daysLeft}` : daysLeft === 1 ? 'C’est demain' : daysLeft === 0 ? 'C’est aujourd’hui' : 'Marathon passé';
-  $('race').textContent = `Marathon le ${formatDate(profile.raceDate, { day: 'numeric', month: 'long', year: 'numeric' })}`;
-  $('warnings').replaceChildren(...plan.warnings.map((w) => el('li', w.message)));
+function showView() {
+  const views = [...document.querySelectorAll('#app > main')];
+  const current = views.find((view) => `#${view.id}` === location.hash) ?? views[0];
+  for (const view of views) view.hidden = view !== current;
+  for (const link of document.querySelectorAll('nav a')) {
+    if (link.hash === `#${current.id}`) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  scrollTo(0, 0);
+}
 
-  const peak = Math.max(...plan.weeks.map((w) => w.targetKm));
-  $('bars').replaceChildren(
-    ...plan.weeks.map((w, i) => {
-      const bar = el('i', '');
-      bar.style.height = `${(w.targetKm / peak) * 100}%`;
-      bar.onclick = () => showWeek(i);
-      return bar;
-    }),
+function showProfile() {
+  const { goalSeconds, recentRace, weeklyKm, days } = profile;
+  const clock = (seconds) => new Date(seconds * 1000).toISOString().slice(11, 19).replace(/^00:/, '');
+  $('profile').replaceChildren(
+    ...rows([
+      ['Marathon', formatDate(profile.raceDate, { day: 'numeric', month: 'long', year: 'numeric' })],
+      ['Objectif', goalSeconds === null ? 'Finir' : `${Math.floor(goalSeconds / 3600)} h ${String(Math.floor((goalSeconds % 3600) / 60)).padStart(2, '0')}`],
+      ['Chrono récent', `${formatKm(recentRace.distanceKm)} en ${clock(recentRace.seconds)}`],
+      ['Volume de départ', `${formatKm(weeklyKm)} par semaine`],
+      ['Jours', days.map((d) => DAYS[d].slice(0, 3).toLowerCase()).join(', ')],
+    ]),
   );
-  const { easy, marathon, threshold, interval } = plan.paces;
-  $('paces').replaceChildren(
-    ...[
-      ['Footing et sortie longue', `${formatPace(easy.min)} à ${formatPace(easy.max)}`],
-      ['Marathon', formatPace(marathon)],
-      ['Seuil', formatPace(threshold)],
-      ['Fractionné', formatPace(interval)],
-    ].flatMap(([name, pace]) => [el('dt', name), el('dd', pace)]),
-  );
-  const next = plan.weeks.findLastIndex((w) => w.startDate <= today());
-  showReview();
+}
+
+// Redessine tout sans changer la semaine ni le jour affichés.
+function render() {
+  $('setup').hidden = true;
+  $('app').hidden = false;
   $('move').hidden = profile.days.length !== 3;
-  showWeek(Math.max(0, next));
+  selected = Math.min(selected, plan.weeks.length - 1);
+  showHeader();
+  showReview();
+  showWeek(selected);
+  showMonth(month);
+  showProgress();
+  showProfile();
+}
+
+function goToToday() {
+  shownOn = today();
+  selected = weekIndexOf(today());
+  month = hasMonth(monthOf(today())) ? monthOf(today()) : monthOf(today() < profile.startDate ? profile.startDate : profile.raceDate);
+  day = '';
+  render();
 }
 
 function showForm() {
-  $('plan').hidden = true;
+  $('app').hidden = true;
   $('setup').hidden = false;
   $('cancel').hidden = !profile;
   $('error').textContent = '';
   form.reset();
+  scrollTo(0, 0);
   if (!profile) {
     fields.startDate.value = today();
     return;
@@ -240,14 +434,15 @@ function load(data) {
 function save(data) {
   load(data); // refuse des données invalides avant d'écraser les anciennes
   localStorage.setItem(KEY, JSON.stringify(data));
-  showPlan();
+  if (shownOn) render();
+  else goToToday();
 }
 
 function showCoros(message = '') {
   const connected = Boolean(localStorage.getItem(COROS_KEY));
   $('coros-form').hidden = connected;
   $('coros-actions').hidden = !connected;
-  $('coros-status').textContent = message;
+  $('coros-status').textContent = message || (connected ? 'Connectée.' : '');
 }
 
 async function sync() {
@@ -261,20 +456,19 @@ async function sync() {
     const { startDate } = profile;
     const activities = await fetchActivities(key, startDate < recent ? startDate : recent);
     // Un formulaire est ouvert : l'import reprendra plus tard, sans perturber la saisie.
-    if ($('plan').hidden || $('log').open) {
+    if ($('app').hidden || $('log').open) {
       lastSync = 0;
       return showCoros();
     }
     const result = importRuns({ weeks: plan.weeks, logs, ignored, startDate: profile.startDate, activities });
     if (result.count) {
-      const week = selected;
       save({ ...state(), logs: result.logs, reviews: withoutReviews(result.changedWeeks) });
-      showWeek(week);
+      toast(`${plural(result.count, 'course')} importée${result.count > 1 ? 's' : ''} de ta montre.`);
     }
     const messages = [
-      result.count ? `${result.count} course${result.count > 1 ? 's' : ''} importée${result.count > 1 ? 's' : ''}.` : 'Aucune nouvelle course.',
+      result.count ? `${plural(result.count, 'course')} importée${result.count > 1 ? 's' : ''}.` : 'Aucune nouvelle course.',
     ];
-    if (startDate > today()) messages.push(`Connexion réussie : les courses compteront à partir du ${formatDate(startDate, { day: 'numeric', month: 'long' })}.`);
+    if (startDate > today()) messages.push(`Connexion réussie : les courses compteront à partir du ${dayMonth(startDate)}.`);
     if (activities.some((a) => a.source === 'STRAVA' || !a.type))
       messages.push('Certaines activités viennent de Strava et sont illisibles : relie COROS directement à Intervals.icu.');
     showCoros(messages.join(' '));
@@ -307,27 +501,38 @@ async function restore(event) {
   if (!file) return;
   try {
     const restored = JSON.parse(await file.text());
-    if (!profile || confirm('Remplacer ton profil et ton suivi actuels par cette sauvegarde ?')) save(restored);
+    if (!profile || confirm('Remplacer ton profil et ton suivi actuels par cette copie ?')) {
+      save(restored);
+      goToToday();
+      toast('Copie restaurée.');
+    }
   } catch {
-    $('error').textContent = 'Cette sauvegarde est illisible ou invalide. Tes données n’ont pas changé.';
+    toast('Cette copie est illisible ou invalide. Tes données n’ont pas changé.');
   }
   event.target.value = '';
 }
 
 DAYS.forEach((name, i) => {
   fields.longRunDay.add(new Option(name, i, i === 6, i === 6));
-  const label = el('label', name);
+  const label = document.createElement('label');
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.value = i;
-  label.prepend(box);
+  box.setAttribute('aria-label', name);
+  label.append(box, el('span', name.slice(0, 3)));
   $('days').append(label);
+  const th = el('th', name.slice(0, 3));
+  th.scope = 'col';
+  th.abbr = name;
+  $('weekdays').append(th);
 });
 
 form.onsubmit = (event) => {
   event.preventDefault();
   try {
     save({ ...state(), profile: readForm() });
+    goToToday();
+    location.hash = '#semaine';
     scrollTo(0, 0);
   } catch (error) {
     $('error').textContent = error.message;
@@ -336,9 +541,28 @@ form.onsubmit = (event) => {
 $('prev').onclick = () => showWeek(selected - 1);
 $('next').onclick = () => showWeek(selected + 1);
 $('edit').onclick = showForm;
-$('cancel').onclick = showPlan;
+$('cancel').onclick = render;
+$('month-prev').onclick = () => showMonth(shiftMonth(month, -1));
+$('month-next').onclick = () => showMonth(shiftMonth(month, 1));
+$('month-today').onclick = () => showMonth(monthOf(today()));
+// Balayer le calendrier change de mois, comme dans une application native.
+let touch;
+$('month').addEventListener('touchstart', (event) => (touch = event.touches.length === 1 ? event.touches[0] : null), { passive: true });
+$('month').addEventListener('touchend', (event) => {
+  if (!touch) return;
+  const dx = event.changedTouches[0].clientX - touch.clientX;
+  const dy = event.changedTouches[0].clientY - touch.clientY;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) $(dx < 0 ? 'month-next' : 'month-prev').click();
+});
+$('chart-week').oninput = (event) => showChartWeek(Number(event.target.value));
+$('chart-open').onclick = () => {
+  showWeek(Number($('chart-week').value));
+  location.hash = '#semaine';
+};
+addEventListener('hashchange', showView);
 $('backup').onclick = backup;
 $('restore').onchange = restore;
+for (const button of document.querySelectorAll('.restore')) button.onclick = () => $('restore').click();
 $('coros-form').onsubmit = (event) => {
   event.preventDefault();
   const key = event.target.elements.key.value.trim();
@@ -352,9 +576,11 @@ $('coros-disconnect').onclick = () => {
   localStorage.removeItem(COROS_KEY);
   showCoros('Montre déconnectée. Tes courses déjà importées sont conservées.');
 };
-// L'application installée reste ouverte en arrière-plan : on importe aussi à son retour.
+// L'application installée reste ouverte en arrière-plan : on se met à jour à son retour.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !$('plan').hidden && Date.now() - lastSync > 600000) sync();
+  if (document.hidden || $('app').hidden || $('log').open) return;
+  if (shownOn !== today()) goToToday();
+  if (Date.now() - lastSync > 600000) sync();
 });
 $('log-cancel').onclick = () => $('log').close();
 $('log-delete').onclick = () => saveLog(null);
@@ -382,7 +608,8 @@ try {
 } catch {
   // Données illisibles : elles restent en place tant que le formulaire n'est pas validé.
 }
-if (profile) showPlan();
+showView();
+if (profile) goToToday();
 else showForm();
 showCoros();
 sync();

@@ -109,7 +109,7 @@ function hardSession(type, targetKm, limitKm, paces) {
 function buildWeek({ monday, wantedKm, longShare, maxLongShare, maxLongKm, hardTypes, ctx }) {
   const { days, longRunDay, hardDays, raceDay, paces } = ctx;
   const easyPace = (paces.easy.min + paces.easy.max) / 2;
-  const easyText = `à allure facile, entre ${formatPace(paces.easy.min)} et ${formatPace(paces.easy.max)}.`;
+  const easyText = `Allure facile, entre ${formatPace(paces.easy.min).replace('/km', '')} et ${formatPace(paces.easy.max)}.`;
   const usable = days.map((d) => monday + d).filter((day) => raceDay - day >= 2);
   const capFor = (day) => floorHalf(Math.min(raceDay - day < 7 ? 10 : 18, 7200 / easyPace));
 
@@ -134,7 +134,7 @@ function buildWeek({ monday, wantedKm, longShare, maxLongShare, maxLongKm, hardT
   let long = null;
   if (hasLong) {
     const km = Math.min(longCap, Math.max(3, floorHalf(targetKm * longShare)));
-    long = add({ day: longDay, type: 'long', km, description: `Sortie longue ${easyText}` });
+    long = add({ day: longDay, type: 'long', km, description: easyText });
   }
 
   const freeHardDays = hardDays.map((d) => monday + d).filter((day) => raceDay - day >= 3);
@@ -151,7 +151,7 @@ function buildWeek({ monday, wantedKm, longShare, maxLongShare, maxLongKm, hardT
     .filter((day) => !sessions.some((s) => s.day === day))
     .sort((a, b) => gap(weekday(b), longRunDay) - gap(weekday(a), longRunDay) || a - b)
     .slice(0, Math.floor(left / 3))
-    .map((day) => add({ day, type: 'easy', km: 3, description: `Footing ${easyText}` }));
+    .map((day) => add({ day, type: 'easy', km: 3, description: easyText }));
   // Répartit le reste par pas de 500 m, toujours sur la séance la plus courte.
   while (left > 0) {
     const open = easies.filter((s) => s.km < Math.min(capFor(s.day), long ? long.km : Infinity));
