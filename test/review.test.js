@@ -101,7 +101,7 @@ test('saisies invalides refusées', () => {
   const ok = { km: 5, minutes: 35, effort: 'ok' };
   validateLog(ok);
   validateLog({ ...ok, minutes: null });
-  for (const bad of [{ km: 0 }, { km: NaN }, { km: 500 }, { minutes: 3 }, { minutes: 3000 }, { effort: 'x' }])
+  for (const bad of [{ km: 0 }, { km: NaN }, { km: 500 }, { minutes: 3 }, { minutes: 3000 }, { effort: 'x' }, { climb: -5 }, { climb: NaN }])
     assert.throws(() => validateLog({ ...ok, ...bad }), JSON.stringify(bad));
   assert.throws(() => adjustmentsFrom({ '2027-01-04': { code: 'x' } }));
 });

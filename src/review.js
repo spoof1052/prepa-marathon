@@ -115,10 +115,11 @@ export function adjustmentsFrom(reviews) {
   );
 }
 
-export function validateLog({ km, minutes, effort }) {
+export function validateLog({ km, minutes, effort, climb }) {
   if (!(Number.isFinite(km) && km > 0 && km <= 100)) throw new Error('La distance doit être comprise entre 0 et 100 km.');
   if (minutes !== null && !(Number.isFinite(minutes) && minutes / km >= 2 && minutes / km <= 20))
     throw new Error('La durée ne correspond pas à la distance : vérifie les minutes.');
+  if (climb != null && !(climb >= 0 && climb <= 10000)) throw new Error('Le dénivelé doit être compris entre 0 et 10 000 m.');
   // null : course importée dont le ressenti n'est pas encore noté.
   if (![null, 'easy', 'ok', 'hard'].includes(effort)) throw new Error('Indique ton ressenti.');
 }

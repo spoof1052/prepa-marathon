@@ -1,6 +1,7 @@
 import { formatPace, generatePlan } from './plan.js';
 import { monthOf, monthWeeks, shiftMonth } from './calendar.js';
 import { fetchActivities, importRuns } from './coros.js';
+import { arrivalDate, createJourney, decodePolyline, effortKm, journeySteps, placeNear, travelled, validateJourney } from './journey.js';
 import { adjustmentsFrom, describe, extraRuns, reviewWeek, validateLog, weekToReview } from './review.js';
 
 const KEY = 'prepa-marathon-profil'; // stockage partagé avec les autres pages du même domaine
@@ -35,6 +36,7 @@ let logs = {}; // séances courues, par date prévue
 let reviews = {}; // bilans faits, par lundi de la semaine analysée
 let ignored = []; // courses importées puis effacées
 let seen = ''; // lundi de la dernière semaine dont les conseils ont été lus
+let journey = null; // voyage virtuel en cours
 let plan = null;
 let selected = 0; // semaine affichée
 let month = ''; // mois affiché dans le calendrier
@@ -42,7 +44,7 @@ let day = ''; // jour choisi dans le calendrier
 let shownOn = ''; // date du dernier affichage, pour suivre le changement de jour
 let lastSync = 0;
 
-const state = () => ({ profile, logs, reviews, ignored, seen });
+const state = () => ({ profile, logs, reviews, ignored, seen, journey });
 
 function el(tag, text, className = '') {
   const node = document.createElement(tag);
@@ -275,6 +277,7 @@ function openLog(session) {
   $('log-error').textContent = '';
   f.elements.km.value = log?.km ?? session.km;
   f.elements.minutes.value = log?.minutes ?? '';
+  f.elements.climb.value = log?.climb ?? '';
   f.elements.effort.value = log?.effort ?? 'ok';
   f.elements.pain.checked = log?.pain ?? false;
   $('log-delete').hidden = !log;
@@ -355,8 +358,132 @@ function showView() {
     else link.removeAttribute('aria-current');
   }
   scrollTo(0, 0);
+  if (profile) showJourney();
 }
 
+let tripForm = false; // formulaire ouvert alors qu'un voyage existe déjà
+let map = null;
+let mapLayers = null;
+let mapFor = ''; // tracé déjà cadré sur la carte
+let placeAsked = null;
+
+// Leaflet n'est chargé qu'à l'ouverture de la carte.
+function loadLeaflet() {
+  return (loadLeaflet.done ??= new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'vendor/leaflet.css';
+    document.head.prepend(css);
+    const script = document.createElement('script');
+    script.src = 'vendor/leaflet.js';
+    script.onload = resolve;
+    script.onerror = () => {
+      loadLeaflet.done = null;
+      reject(new Error('Carte indisponible.'));
+    };
+    document.head.append(script);
+  }));
+}
+
+function showJourney() {
+  const editing = !journey || tripForm;
+  $('trip').hidden = editing;
+  $('trip-setup').hidden = !editing;
+  $('trip-progress').hidden = !journey;
+  $('trip-cancel').hidden = !journey;
+  if (!journey) {
+    $('trip-title').textContent = 'Voyage virtuel';
+    $('trip-summary').textContent = 'Choisis un trajet et avance à chaque course.';
+    if (!$('trip-form').elements.since.value) $('trip-form').elements.since.value = profile.startDate;
+    return;
+  }
+  const steps = journeySteps(journey, logs);
+  const at = steps.at(-1)?.to ?? 0;
+  const arrived = at >= journey.km;
+  $('trip-title').textContent = `${journey.from.name} → ${journey.to.name}`;
+  $('trip-summary').textContent = arrived
+    ? `Arrivée le ${dayMonth(steps.at(-1).date)}, après ${formatKm(journey.km)}. Bravo !`
+    : `${formatKm(at)} parcourus sur ${formatKm(journey.km)}`;
+  $('trip-progress').value = (at / journey.km) * 100;
+  const place = journey.place && Math.abs(journey.place.at - at) < 0.05 ? journey.place.name : '';
+  $('trip-now').textContent = arrived ? `Tu es à ${journey.to.name}` : at === 0 ? `Départ de ${journey.from.name}` : place ? `Tu es près de ${place}` : 'Où tu en es';
+
+  const upcoming = plan.weeks.flatMap((w) => w.sessions).filter((s) => s.date >= today() && !logs[s.date]);
+  const arrival = arrivalDate(journey.km - at, upcoming);
+  $('trip-facts').replaceChildren(
+    ...rows(
+      arrived
+        ? [['Courses', String(steps.length)]]
+        : [
+            ['Reste à courir', formatKm(journey.km - at)],
+            ...(upcoming.length ? [['Après ta prochaine course', formatKm(Math.min(journey.km, at + upcoming[0].km))]] : []),
+            ['Arrivée estimée', arrival ? formatDate(arrival, { day: 'numeric', month: 'long', year: 'numeric' }) : 'après ton marathon'],
+          ],
+    ),
+  );
+  $('trip-empty').hidden = steps.length > 0;
+  $('trip-steps').replaceChildren(
+    ...rows(
+      steps
+        .map(({ date, log }) => [
+          `${longDay(date).replace(/^./, (c) => c.toUpperCase())}${log.climb ? ` (${formatKm(log.km)} et ${log.climb} m D+)` : ''}`,
+          `+ ${formatKm(effortKm(log))}`,
+        ])
+        .reverse(),
+    ),
+  );
+  $('trip-new').textContent = arrived ? 'Continuer vers une nouvelle destination' : 'Choisir un autre voyage';
+  if (!$('voyage').hidden && !editing) drawMap(at);
+}
+
+async function drawMap(at) {
+  try {
+    await loadLeaflet();
+  } catch (error) {
+    $('map').textContent = error.message;
+    return;
+  }
+  if ($('voyage').hidden || !journey) return;
+  const { L } = window;
+  if (!map) {
+    // Un seul doigt fait défiler la page, pas la carte.
+    map = L.map('map', { dragging: !L.Browser.mobile, scrollWheelZoom: false });
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, itinéraire OSRM / FOSSGIS',
+    }).addTo(map);
+    mapLayers = L.layerGroup().addTo(map);
+  }
+  map.invalidateSize();
+  const points = decodePolyline(journey.geometry);
+  const path = travelled(points, at / journey.km);
+  const route = L.polyline(points, { color: '#17337f', weight: 5, opacity: 0.55 });
+  const dot = (point, options) => L.circleMarker(point, { color: '#fff', weight: 3, fillOpacity: 1, interactive: false, ...options });
+  if (mapFor !== journey.geometry) {
+    map.fitBounds(route.getBounds(), { padding: [30, 30], animate: false });
+    mapFor = journey.geometry;
+  }
+  mapLayers.clearLayers();
+  mapLayers.addLayer(route);
+  mapLayers.addLayer(L.polyline(path, { color: '#c4203b', weight: 6 }));
+  mapLayers.addLayer(dot(points[0], { radius: 7, fillColor: '#17337f' }));
+  mapLayers.addLayer(dot(points.at(-1), { radius: 7, fillColor: '#17337f' }));
+  mapLayers.addLayer(dot(path.at(-1), { radius: 10, fillColor: '#c4203b' }));
+  $('map-me').onclick = () => map.setView(path.at(-1), 12);
+  $('map-all').onclick = () => map.fitBounds(route.getBounds(), { padding: [30, 30] });
+
+  // Nom de la commune : une seule demande par nouvelle position.
+  if (at > 0 && at < journey.km && journey.place?.at !== at && placeAsked !== at) {
+    placeAsked = at;
+    const current = journey;
+    try {
+      const name = await placeNear(path.at(-1));
+      if (journey === current) save({ ...state(), journey: { ...journey, place: { at, name } } });
+    } catch {
+      // Hors ligne : le nom sera demandé à la prochaine ouverture.
+    }
+  }
+}
 function showProfile() {
   const { goalSeconds, recentRace, weeklyKm, days } = profile;
   const clock = (seconds) => new Date(seconds * 1000).toISOString().slice(11, 19).replace(/^00:/, '');
@@ -383,6 +510,7 @@ function render() {
   showMonth(month);
   showProgress();
   showProfile();
+  showJourney();
 }
 
 function goToToday() {
@@ -439,10 +567,11 @@ function readForm() {
 }
 
 function load(data) {
-  const { profile: p, logs: l = {}, reviews: r = {}, ignored: i = [], seen: n = '' } = data;
+  const { profile: p, logs: l = {}, reviews: r = {}, ignored: i = [], seen: n = '', journey: j = null } = data;
   Object.values(l).forEach(validateLog);
+  if (j) validateJourney(j);
   plan = generatePlan(p, adjustmentsFrom(r));
-  [profile, logs, reviews, ignored, seen] = [p, l, r, i, n];
+  [profile, logs, reviews, ignored, seen, journey] = [p, l, r, i, n, j];
 }
 
 // Le programme est toujours recalculé : seuls le profil, les séances courues et les bilans sont enregistrés.
@@ -583,6 +712,44 @@ addEventListener('hashchange', showView);
 $('backup').onclick = backup;
 $('restore').onchange = restore;
 for (const button of document.querySelectorAll('.restore')) button.onclick = () => $('restore').click();
+$('trip-new').onclick = () => {
+  const steps = journeySteps(journey, logs);
+  const f = $('trip-form').elements;
+  const arrived = steps.at(-1)?.to >= journey.km;
+  $('trip-form').reset();
+  f.from.value = arrived ? journey.to.name : '';
+  // Après une arrivée, seules les courses suivantes comptent pour le nouveau voyage.
+  f.since.value = arrived ? new Date(utc(steps.at(-1).date) + 86400000).toISOString().slice(0, 10) : journey.since;
+  $('trip-error').textContent = '';
+  tripForm = true;
+  showJourney();
+  scrollTo(0, 0);
+};
+$('trip-cancel').onclick = () => {
+  tripForm = false;
+  showJourney();
+};
+$('trip-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const f = event.target.elements;
+  const button = event.submitter;
+  $('trip-error').textContent = '';
+  button.disabled = true;
+  button.textContent = 'Recherche en cours…';
+  try {
+    const created = await createJourney(f.from.value.trim(), f.to.value.trim(), f.since.value);
+    if (journey && !confirm(`Remplacer ton voyage ${journey.from.name} → ${journey.to.name} ?`)) return;
+    tripForm = false;
+    save({ ...state(), journey: created });
+    scrollTo(0, 0);
+    toast(`${created.from.detail.split(', ').slice(0, 3).join(', ')} → ${created.to.detail.split(', ').slice(0, 3).join(', ')}`);
+  } catch (error) {
+    $('trip-error').textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Tracer l’itinéraire';
+  }
+};
 $('coros-form').onsubmit = (event) => {
   event.preventDefault();
   const key = event.target.elements.key.value.trim();
@@ -614,6 +781,7 @@ $('log-form').onsubmit = (event) => {
     ...logs[event.target.dataset.date], // garde l'origine et le dénivelé d'une course importée
     km: Number(f.km.value),
     minutes: f.minutes.value ? Number(f.minutes.value) : null,
+    climb: f.climb.value ? Number(f.climb.value) : null,
     effort: f.effort.value,
     pain: f.pain.checked,
   };

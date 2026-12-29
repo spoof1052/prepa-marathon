@@ -84,6 +84,46 @@
       </section>
     </main>
 
+    <main id="voyage" hidden>
+      <header class="band">
+        <h1 id="trip-title">Voyage virtuel</h1>
+        <p id="trip-summary"></p>
+        <progress id="trip-progress" max="100" aria-label="Part du voyage parcourue"></progress>
+      </header>
+      <div id="trip">
+        <div id="map" role="region" aria-label="Carte du voyage"></div>
+        <section class="map-actions">
+          <div class="row">
+            <button type="button" id="map-me">Ma position</button>
+            <button type="button" id="map-all">Tout le trajet</button>
+          </div>
+          <p class="hint">Déplace la carte avec deux doigts. Un défaut sur la carte ? <a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener">Le signaler</a></p>
+        </section>
+        <section aria-labelledby="trip-now">
+          <h2 id="trip-now"></h2>
+          <dl id="trip-facts" class="rows"></dl>
+        </section>
+        <section aria-labelledby="trip-steps-title">
+          <h2 id="trip-steps-title">Tes étapes</h2>
+          <p id="trip-empty" class="hint">Ta prochaine course te fera avancer. 100 m de dénivelé comptent comme 1 km.</p>
+          <dl id="trip-steps" class="rows"></dl>
+          <button type="button" id="trip-new">Choisir un autre voyage</button>
+        </section>
+      </div>
+      <section id="trip-setup">
+        <form id="trip-form" class="card">
+          <h2>Où veux-tu courir ?</h2>
+          <p class="hint">Chaque entraînement te fait avancer sur un vrai itinéraire à pied. 100 m de dénivelé comptent comme 1 km.</p>
+          <label>Départ <input type="text" name="from" placeholder="Lyon" autocomplete="off" required></label>
+          <label>Arrivée <input type="text" name="to" placeholder="Marseille" autocomplete="off" required></label>
+          <label>Compter mes courses depuis le <input type="date" name="since" required></label>
+          <p id="trip-error" class="error" role="alert"></p>
+          <button type="submit" class="primary">Tracer l’itinéraire</button>
+          <button type="button" id="trip-cancel">Garder mon voyage actuel</button>
+        </form>
+      </section>
+    </main>
+
     <main id="progres" hidden>
       <header class="band">
         <h1>Progrès</h1>
@@ -144,6 +184,7 @@
     <nav aria-label="Navigation principale">
       <a href="#semaine"><svg><use href="#i-week"/></svg>Semaine<span id="review-dot" hidden><span class="sr">, nouveaux conseils</span></span></a>
       <a href="#calendrier"><svg><use href="#i-calendar"/></svg>Calendrier</a>
+      <a href="#voyage"><svg><use href="#i-map"/></svg>Voyage</a>
       <a href="#progres"><svg><use href="#i-chart"/></svg>Progrès</a>
       <a href="#reglages"><svg><use href="#i-settings"/></svg>Réglages</a>
     </nav>
@@ -219,6 +260,7 @@
         <label>Distance (km) <input type="number" inputmode="decimal" name="km" min="0.1" max="100" step="any" required></label>
         <label>Durée (minutes) <input type="number" inputmode="decimal" name="minutes" min="1" step="any"></label>
       </div>
+      <label>Dénivelé positif (m), pour ton voyage <input type="number" inputmode="numeric" name="climb" min="0" max="10000" step="any"></label>
       <fieldset>
         <legend>Ressenti</legend>
         <div class="chips">
@@ -243,6 +285,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 13 4.5 4.5L19 7"/></symbol>
     <symbol id="i-week" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h9"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 11h16M8 3v4M16 3v4"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2"/></symbol>
     <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 20v-6M12 20V9M19 20V4"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></symbol>
   </svg>
